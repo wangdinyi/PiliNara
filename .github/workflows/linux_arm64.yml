@@ -25,7 +25,7 @@ jobs:
           ref: ${{ github.event.inputs.ref }}
           fetch-depth: 0
 
-      - name: Apply ARM64 hardware decode patch
+      - name: Apply ARM64 hwdec + Flutter 3.50 EGL patch
         shell: bash
         run: |
           python3 - <<'PY'
@@ -51,16 +51,43 @@ jobs:
                   raise SystemExit('kHwdec block not recognized')
           p.write_text(s)
           print('ARM64 hwdec patch applied/verified')
+
+          p2 = Path('pubspec.yaml')
+          s2 = p2.read_text()
+          old_video = "\n".join([
+              "  media_kit_video:",
+              "    git:",
+              "      url: https://github.com/Starfallan/media-kit.git",
+              "      path: media_kit_video",
+              "      ref: native",
+          ])
+          new_video = "\n".join([
+              "  media_kit_video:",
+              "    git:",
+              "      # vendor media-kit PR #1466 (isolated EGL display) on top of Starfallan/native 34610da",
+              "      # Flutter 3.50 只在 raster 线程持有 EGL context；平台线程拿不到 -> 退 S/W 渲染",
+              "      url: https://github.com/xiaquwan1001/media-kit.git",
+              "      path: media_kit_video",
+              "      ref: 867a1d02b0463542aa39e80a4e63d14b223917c4",
+          ])
+          if old_video in s2:
+              s2 = s2.replace(old_video, new_video, 1)
+          elif "xiaquwan1001/media-kit.git" not in s2:
+              raise SystemExit('media_kit_video override block not recognized')
+          p2.write_text(s2)
+          print('media_kit_video EGL patch applied/verified')
           PY
-          if git diff --quiet -- lib/plugin/pl_player/models/hwdec_type.dart; then
-            echo "hwdec patch already present; no commit needed"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- lib/plugin/pl_player/models/hwdec_type.dart; then
             git add lib/plugin/pl_player/models/hwdec_type.dart
             git commit -m "fix(hwdec): default to v4l2m2m-copy on arm64 Linux"
           fi
-          git log -1 --oneline
+          if ! git diff --quiet -- pubspec.yaml; then
+            git add pubspec.yaml
+            git commit -m "fix(linux): vendor media-kit PR #1466 EGL rendering fix"
+          fi
+          git log --oneline -2
 
       - name: Install dependencies
         run: |
